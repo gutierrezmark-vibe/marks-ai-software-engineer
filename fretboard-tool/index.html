@@ -388,7 +388,7 @@
         <div class="ctl" data-key="overhang"></div>
         <button class="help-toggle" data-help="helpScale">ⓘ How scale &amp; fan work</button>
         <div class="help hidden" id="helpScale">
-          Scale lengths are clamped to 23–31&nbsp;in (584.2–787.4&nbsp;mm). For multiscale, the <b>perpendicular fret</b> is held square to the centerline. <b>Nut</b>: frets fan out toward the bridge. <b>A middle fret</b>: that fret is square and both ends fan. <b>Bridge</b>: the fan reverses, widest at the nut. Treble = high-E edge (shorter); bass = low-string edge (longer).
+          Scale lengths are clamped to 11–37&nbsp;in (279.4–939.8&nbsp;mm), from sopranino ukulele to extra-long bass. For multiscale, the <b>perpendicular fret</b> is held square to the centerline. <b>Nut</b>: frets fan out toward the bridge. <b>A middle fret</b>: that fret is square and both ends fan. <b>Bridge</b>: the fan reverses, widest at the nut. Treble = highest-string edge (shorter); bass = lowest-string edge (longer).
         </div>
       </div>
     </details>
@@ -433,8 +433,8 @@
         <div id="stringAlert"></div>
         <button class="help-toggle" data-help="helpTaper">ⓘ About width &amp; strings</button>
         <div class="help hidden" id="helpTaper">
-          <b>Number of strings</b> sets typical nut and heel widths for that many strings (6: 43/57, 7: 48/66, 8: 56/74, 9: 63/82&nbsp;mm); adjust either width afterwards to match your string spacing. Width runs from the nut width at fret 0 to the heel width at the end of the board, centered on the length axis. For multiscale, the treble edge is the back face and the bass edge is the front face; the solid lofts between them. Set nut = heel with single scale for a plain parallel extrusion.<br><br>
-          <b>String spacing</b> is centre-to-centre from the lowest to the highest string (E to E on a 6-string), at the nut and at the bridge. Strings are spaced evenly and centred on the board's centre line; on multiscale boards each string's length is interpolated between the bass and treble scales. They're a visual check only and don't change the exported solid. The readout shows the wood left outside the outer strings at the nut and at the last fret; builders usually want at least 3&nbsp;mm so strings don't slip off the edge.
+          <b>Number of strings</b> sets typical nut and heel widths for that many strings (bass 4: 38.1/63.5, bass 5: 45/68, guitar 6: 43/57, 7: 48/66, 8: 56/74, 9: 63/82&nbsp;mm). With 4 strings and a scale under 22&nbsp;in it picks ukulele widths for the nearest size (soprano 35/46, concert 36/47, tenor 38/49, baritone 38/50&nbsp;mm); adjust either width afterwards to match your string spacing. Width runs from the nut width at fret 0 to the heel width at the end of the board, centered on the length axis. For multiscale, the treble edge is the back face and the bass edge is the front face; the solid lofts between them. Set nut = heel with single scale for a plain parallel extrusion.<br><br>
+          <b>String spacing</b> is centre-to-centre from the lowest to the highest string (E to E on a 6-string guitar, E to G on a 4-string bass, G to A on a ukulele), at the nut and at the bridge. Strings are spaced evenly and centred on the board's centre line; on multiscale boards each string's length is interpolated between the bass and treble scales. They're a visual check only and don't change the exported solid. The readout shows the wood left outside the outer strings at the nut and at the last fret; builders usually want at least 3&nbsp;mm so strings don't slip off the edge.
         </div>
       </div>
     </details>
@@ -573,13 +573,34 @@
 (function(){
 
   const MM_PER_IN = 25.4;
-  const MIN_SCALE_MM = 23 * MM_PER_IN;   // 584.2
-  const MAX_SCALE_MM = 31 * MM_PER_IN;   // 787.4
+  const MIN_SCALE_IN = 11, MAX_SCALE_IN = 37;   // sopranino ukulele .. extra-long bass
+  const MIN_SCALE_MM = MIN_SCALE_IN * MM_PER_IN;   // 279.4
+  const MAX_SCALE_MM = MAX_SCALE_IN * MM_PER_IN;   // 939.8
+  const UKE_MAX_MM  = 22 * MM_PER_IN;    // 4 strings at or under this scale = ukulele
+  const BASS_MIN_MM = 28 * MM_PER_IN;    // 4-5 strings at or over this scale = bass
   const MIN_RADIUS_MM = 7.25 * MM_PER_IN; // 184.15
   // Typical production nut / last-fret widths (mm) by string count; approximate.
-  const STRING_WIDTHS = {6:[43,57], 7:[48,66], 8:[56,74], 9:[63,82]};
+  // 4: Fender Jazz Bass (1.5" nut, 2.5" heel). 5: modern 5-string bass (Ibanez SR, 45 / 68 mm at fret 24).
+  const STRING_WIDTHS = {4:[38.1,63.5], 5:[45,68], 6:[43,57], 7:[48,66], 8:[56,74], 9:[63,82]};
   // Typical outer-string spacing (mm, centre to centre) at the nut and at the bridge.
-  const STRING_SPREAD = {6:[35,52], 7:[41,63], 8:[48,73.5], 9:[55,80]};
+  // Basses: ~19 mm (4, Fender) / ~16.5 mm (5, Ibanez) saddle spacing.
+  const STRING_SPREAD = {4:[30,57], 5:[37,66], 6:[35,52], 7:[41,63], 8:[48,73.5], 9:[55,80]};
+  // Ukuleles (4 strings, flat boards): scale, nut / end-of-board width, outer-string spacing nut / saddle.
+  const UKE_SIZES = [
+    {name:'Soprano',  scale:330.2, w:[35,46], ee:[27,40]},
+    {name:'Concert',  scale:381.0, w:[36,47], ee:[28,41]},
+    {name:'Tenor',    scale:431.8, w:[38,49], ee:[30,42]},
+    {name:'Baritone', scale:482.6, w:[38,50], ee:[30,43]},
+  ];
+  // Which instrument a board is, from its string count and longest scale.
+  function familyOf(n, scaleMM){
+    if(n === 4 && scaleMM <= UKE_MAX_MM) return 'uke';
+    if(n <= 5 && scaleMM >= BASS_MIN_MM) return 'bass';
+    return 'guitar';
+  }
+  function nearestUke(scaleMM){
+    return UKE_SIZES.reduce((a,b)=>Math.abs(b.scale-scaleMM) < Math.abs(a.scale-scaleMM) ? b : a);
+  }
   function $(id){ return document.getElementById(id); }
 
   // ================================================================
@@ -587,19 +608,19 @@
   // ================================================================
   const SPECS = {
     scaleLength:   {label:'Scale length',          len:true, def:648,    min:MIN_SCALE_MM, max:MAX_SCALE_MM, step:0.1},
-    trebleScale:   {label:'Treble scale (high E)', len:true, def:628.65,   min:MIN_SCALE_MM, max:MAX_SCALE_MM, step:0.1},
-    bassScale:     {label:'Bass scale (low E)',    len:true, def:660.4,    min:MIN_SCALE_MM, max:MAX_SCALE_MM, step:0.1},
+    trebleScale:   {label:'Treble scale (highest string)', len:true, def:628.65,   min:MIN_SCALE_MM, max:MAX_SCALE_MM, step:0.1},
+    bassScale:     {label:'Bass scale (lowest string)', len:true, def:660.4,    min:MIN_SCALE_MM, max:MAX_SCALE_MM, step:0.1},
     numFrets:      {label:'Number of frets',       len:false,def:22,     min:1,   max:36,  step:1},
     overhang:      {label:'Length past last fret', len:true, def:5,      min:0.5, max:80,  step:0.1},
     fullHeight:    {label:'Full height',           len:true, def:6.0,    min:2,   max:15,  step:0.1,
                     hint:'Back of the board to the top of a step'},
     fretHeight:    {label:'Step height',           len:true, def:2.5,    min:0.1, max:4,   step:0.05,
                     hint:'How tall each step stands — what the string rests on'},
-    numStrings:    {label:'Number of strings',     len:false,def:6,      min:6,   max:9,   step:1,
+    numStrings:    {label:'Number of strings',     len:false,def:6,      min:4,   max:9,   step:1,
                     hint:'Sets typical nut and heel widths — fine-tune them below', onChange:applyStringWidths},
     nutWidth:      {label:'Nut width',             len:true, def:43,     min:20,  max:90,  step:0.1},
     eeNut:         {label:'String spacing at nut',  len:true, def:35,     min:15,  max:85,  step:0.1,
-                    hint:'Lowest to highest string, centre to centre (E to E)'},
+                    hint:'Lowest to highest string, centre to centre'},
     eeBridge:      {label:'String spacing at bridge', len:true, def:52,   min:20,  max:110, step:0.1},
     heelWidth:     {label:'Heel width',            len:true, def:57,     min:20,  max:110, step:0.1},
     boardRadius:   {label:'Radius',                len:true, def:304.8,  min:MIN_RADIUS_MM, max:1000, step:0.1},
@@ -619,17 +640,35 @@
     {id:'asa',      name:'ASA filament (solid)',  rho:1.07, color:0x8f8f8f},
     {id:'cfnylon',  name:'Carbon-fiber nylon (solid)', rho:1.15, color:0x2a2c2f},
   ];
+  // fam groups the menu. Bass and ukulele presets carry their own string spacing
+  // (eeNut / eeBridge); guitar presets take it from STRING_SPREAD.
   const PRESETS = [
-    {name:"Mark's Gibson Drop D · 24.75–26″", st:'multi', perp:'9', radius:'curved', v:{numStrings:6, trebleScale:628.65, bassScale:660.4, numFrets:22, overhang:5, fullHeight:6, fretHeight:2.5, nutWidth:43, heelWidth:57, boardRadius:304.8}},
-    {name:'Fender-style · 25.5″', st:'single', v:{numStrings:6, scaleLength:647.7, numFrets:21, nutWidth:42.0, heelWidth:56.0, boardRadius:241.3}},
-    {name:'Gibson-style · 24.75″', st:'single', v:{numStrings:6, scaleLength:628.65, numFrets:22, nutWidth:43.0, heelWidth:57.0, boardRadius:304.8}},
-    {name:'PRS-style · 25″', st:'single', v:{numStrings:6, scaleLength:635.0, numFrets:24, nutWidth:42.9, heelWidth:56.4, boardRadius:254.0}},
-    {name:'Baritone · 27″', st:'single', v:{numStrings:6, scaleLength:685.8, numFrets:24, nutWidth:46.0, heelWidth:58.0, boardRadius:355.6}},
-    {name:'Multiscale · 25.5–27″', st:'multi', perp:'8', v:{numStrings:6, trebleScale:647.7, bassScale:685.8, numFrets:24, nutWidth:43.0, heelWidth:57.0, boardRadius:406.4}},
-    {name:'Multiscale 7-string · 25.5–27″', st:'multi', perp:'8', v:{numStrings:7, trebleScale:647.7, bassScale:685.8, numFrets:24, nutWidth:48.0, heelWidth:66.0, boardRadius:508.0}},
+    {fam:'Guitar', name:"Mark's Gibson Drop D · 24.75–26″", st:'multi', perp:'9', radius:'curved', v:{numStrings:6, trebleScale:628.65, bassScale:660.4, numFrets:22, overhang:5, fullHeight:6, fretHeight:2.5, nutWidth:43, heelWidth:57, boardRadius:304.8}},
+    {fam:'Guitar', name:'Fender-style · 25.5″', st:'single', radius:'curved', v:{numStrings:6, scaleLength:647.7, numFrets:21, nutWidth:42.0, heelWidth:56.0, boardRadius:241.3}},
+    {fam:'Guitar', name:'Gibson-style · 24.75″', st:'single', radius:'curved', v:{numStrings:6, scaleLength:628.65, numFrets:22, nutWidth:43.0, heelWidth:57.0, boardRadius:304.8}},
+    {fam:'Guitar', name:'PRS-style · 25″', st:'single', radius:'curved', v:{numStrings:6, scaleLength:635.0, numFrets:24, nutWidth:42.9, heelWidth:56.4, boardRadius:254.0}},
+    {fam:'Guitar', name:'Baritone · 27″', st:'single', radius:'curved', v:{numStrings:6, scaleLength:685.8, numFrets:24, nutWidth:46.0, heelWidth:58.0, boardRadius:355.6}},
+    {fam:'Guitar', name:'Multiscale · 25.5–27″', st:'multi', perp:'8', radius:'curved', v:{numStrings:6, trebleScale:647.7, bassScale:685.8, numFrets:24, nutWidth:43.0, heelWidth:57.0, boardRadius:406.4}},
+    {fam:'Guitar', name:'Multiscale 7-string · 25.5–27″', st:'multi', perp:'8', radius:'curved', v:{numStrings:7, trebleScale:647.7, bassScale:685.8, numFrets:24, nutWidth:48.0, heelWidth:66.0, boardRadius:508.0}},
     // Typical production widths (approximate): nut ~56 / 63 mm, last fret ~74 / 82 mm.
-    {name:'Multiscale 8-string · 26.5–28″', st:'multi', perp:'8', v:{numStrings:8, trebleScale:673.1, bassScale:711.2, numFrets:24, nutWidth:56.0, heelWidth:74.0, boardRadius:508.0}},
-    {name:'Multiscale 9-string · 27–30″', st:'multi', perp:'8', v:{numStrings:9, trebleScale:685.8, bassScale:762.0, numFrets:24, nutWidth:63.0, heelWidth:82.0, boardRadius:508.0}},
+    {fam:'Guitar', name:'Multiscale 8-string · 26.5–28″', st:'multi', perp:'8', radius:'curved', v:{numStrings:8, trebleScale:673.1, bassScale:711.2, numFrets:24, nutWidth:56.0, heelWidth:74.0, boardRadius:508.0}},
+    {fam:'Guitar', name:'Multiscale 9-string · 27–30″', st:'multi', perp:'8', radius:'curved', v:{numStrings:9, trebleScale:685.8, bassScale:762.0, numFrets:24, nutWidth:63.0, heelWidth:82.0, boardRadius:508.0}},
+    // Basses. Short scale: Fender Mustang (30″, 1.5″ nut, 19 frets, 9.5″ radius); Gibson SG / EB-0
+    // (30.5″, 1.600″ nut, 20 frets, 12″ radius). Long scale: Jazz (1.5″ nut, 2.5″ heel) and Precision
+    // (1.625″ nut, 2.5″ heel), 20 frets, 9.5″ radius; Jazz V (1.875″ nut, 2.85″ heel). Extra long:
+    // 35″ 5-string (Lakland-style 1.81″ nut). Fanned: Ibanez SRMS805 (34–35.5″, 45 / 68 mm, 12″ radius).
+    {fam:'Bass', name:'Short-scale bass · 30″ (Mustang-style)', st:'single', radius:'curved', v:{numStrings:4, scaleLength:762.0, numFrets:19, nutWidth:38.1, heelWidth:60.0, eeNut:30, eeBridge:57, boardRadius:241.3}},
+    {fam:'Bass', name:'Short-scale bass · 30.5″ (SG-style)', st:'single', radius:'curved', v:{numStrings:4, scaleLength:774.7, numFrets:20, nutWidth:40.6, heelWidth:60.0, eeNut:32, eeBridge:57, boardRadius:304.8}},
+    {fam:'Bass', name:'Long-scale bass · 34″ (Jazz-style)', st:'single', radius:'curved', v:{numStrings:4, scaleLength:863.6, numFrets:20, nutWidth:38.1, heelWidth:63.5, eeNut:30, eeBridge:57, boardRadius:241.3}},
+    {fam:'Bass', name:'Long-scale bass · 34″ (Precision-style)', st:'single', radius:'curved', v:{numStrings:4, scaleLength:863.6, numFrets:20, nutWidth:41.3, heelWidth:63.5, eeNut:33, eeBridge:57, boardRadius:241.3}},
+    {fam:'Bass', name:'Long-scale 5-string bass · 34″ (Jazz V-style)', st:'single', radius:'curved', v:{numStrings:5, scaleLength:863.6, numFrets:20, nutWidth:47.6, heelWidth:72.4, eeNut:39, eeBridge:71, boardRadius:241.3}},
+    {fam:'Bass', name:'Extra-long 5-string bass · 35″', st:'single', radius:'curved', v:{numStrings:5, scaleLength:889.0, numFrets:24, nutWidth:46.0, heelWidth:70.0, eeNut:38, eeBridge:71, boardRadius:304.8}},
+    {fam:'Bass', name:'Multiscale 5-string bass · 34–35.5″', st:'multi', perp:'8', radius:'curved', v:{numStrings:5, trebleScale:863.6, bassScale:901.7, numFrets:24, nutWidth:45.0, heelWidth:68.0, eeNut:37, eeBridge:66, boardRadius:304.8}},
+    // Ukuleles: flat boards; see UKE_SIZES for the sources of these widths.
+    {fam:'Ukulele', name:'Soprano ukulele · 13″', st:'single', radius:'flat', v:{numStrings:4, scaleLength:330.2, numFrets:15, nutWidth:35, heelWidth:46, eeNut:27, eeBridge:40}},
+    {fam:'Ukulele', name:'Concert ukulele · 15″', st:'single', radius:'flat', v:{numStrings:4, scaleLength:381.0, numFrets:18, nutWidth:36, heelWidth:47, eeNut:28, eeBridge:41}},
+    {fam:'Ukulele', name:'Tenor ukulele · 17″', st:'single', radius:'flat', v:{numStrings:4, scaleLength:431.8, numFrets:19, nutWidth:38, heelWidth:49, eeNut:30, eeBridge:42}},
+    {fam:'Ukulele', name:'Baritone ukulele · 19″', st:'single', radius:'flat', v:{numStrings:4, scaleLength:482.6, numFrets:19, nutWidth:38, heelWidth:50, eeNut:30, eeBridge:43}},
   ];
 
   const DEFAULT_STATE = () => ({
@@ -803,7 +842,7 @@
     const thinnest = Math.max(0.5, fullHeight - fretHeight);
     return {
       multiscale, numFrets,
-      numStrings: Math.min(9, Math.max(6, Math.round(num(v.numStrings, 6)))),
+      numStrings: Math.min(9, Math.max(4, Math.round(num(v.numStrings, 6)))),
       eeNut: Math.max(1, num(v.eeNut, 35)), eeBridge: Math.max(1, num(v.eeBridge, 52)),
       perpChoice: multiscale ? (S.perpChoice || 'nut') : 'nut',
       trebleScale: tC.value, bassScale: bC.value,
@@ -1184,7 +1223,7 @@
     pg.text(nx + 242, M + tbH - 14, todayDMY(), 8, {align:'right'});
     topSpecLines(tv).forEach((t,i)=>pg.text(nx + 8, M + tbH - 34 - i*11, t, 7));
     const mg = sl.margins;
-    pg.text(nx + 8, M + 32, `Strings (grey) E-E: ${mm(p.eeNut)} nut / ${mm(p.eeBridge)} bridge. Edge at last fret: ${mm(mg.last.bass)} / ${mm(mg.last.treble)}`, 6);
+    pg.text(nx + 8, M + 32, `Strings (grey) outer spacing: ${mm(p.eeNut)} nut / ${mm(p.eeBridge)} bridge. Edge at last fret: ${mm(mg.last.bass)} / ${mm(mg.last.treble)}`, 6);
     pg.text(nx + 8, M + 21, `3D model: ${name}.step`, 7);
     pg.text(nx + 8, M + 10, `Drawing scale 1:${div} on Letter landscape   Material/finish: per order`, 7, {gray:0.35});
 
@@ -1738,9 +1777,15 @@
   //  CONTROLS
   // ================================================================
   function applyStringWidths(){
-    const n = Math.min(9, Math.max(6, Math.round(S.vals.numStrings || 6)));
-    [S.vals.nutWidth, S.vals.heelWidth] = STRING_WIDTHS[n];
-    [S.vals.eeNut, S.vals.eeBridge] = STRING_SPREAD[n];
+    const n = Math.min(9, Math.max(4, Math.round(S.vals.numStrings || 6)));
+    const v = S.vals, scale = S.scaleType === 'multi' ? Math.max(v.trebleScale, v.bassScale) : v.scaleLength;
+    if(familyOf(n, scale) === 'uke'){
+      const u = nearestUke(scale);
+      [v.nutWidth, v.heelWidth] = u.w; [v.eeNut, v.eeBridge] = u.ee;
+    } else {
+      [v.nutWidth, v.heelWidth] = STRING_WIDTHS[n];
+      [v.eeNut, v.eeBridge] = STRING_SPREAD[n];
+    }
     ['nutWidth','heelWidth','eeNut','eeBridge'].forEach(syncControl);
   }
   function buildControls(){
@@ -1855,9 +1900,9 @@
   function renderWarnings(m){
     const p = m.params;
     const set = (k, t) => { const w = $('w_'+k); if(w) w.textContent = t || ''; };
-    set('scaleLength',  !p.multiscale && p.trebleClamped ? 'Outside the 23–31 in range — using '+L(p.trebleScale) : '');
-    set('trebleScale',  p.multiscale && p.trebleClamped ? 'Outside the 23–31 in range — using '+L(p.trebleScale) : '');
-    set('bassScale',    p.multiscale && p.bassClamped   ? 'Outside the 23–31 in range — using '+L(p.bassScale) : '');
+    set('scaleLength',  !p.multiscale && p.trebleClamped ? `Outside the ${MIN_SCALE_IN}–${MAX_SCALE_IN} in range — using `+L(p.trebleScale) : '');
+    set('trebleScale',  p.multiscale && p.trebleClamped ? `Outside the ${MIN_SCALE_IN}–${MAX_SCALE_IN} in range — using `+L(p.trebleScale) : '');
+    set('bassScale',    p.multiscale && p.bassClamped   ? `Outside the ${MIN_SCALE_IN}–${MAX_SCALE_IN} in range — using `+L(p.bassScale) : '');
     set('fretHeight',   p.thinClamped ? 'Step height is nearly the full height — the board would have no material left between steps. Using a 0.5 mm minimum.' : '');
     set('fullHeight',   !p.thinClamped && p.baseThickness < 2 ? 'Only '+L(p.baseThickness)+' left between steps — that may be fragile.' : '');
     set('boardRadius',  p.radiusClamped ? 'Below the 7.25 in minimum — using '+L(p.boardRadius) : '');
@@ -2208,12 +2253,24 @@
   // stop 40 mm past the heel so the view stays framed on the board.
   function addStrings3D(model, cx){
     const p = model.params, {strings} = stringLayout(model);
-    const n = strings.length, low = {6:0.046, 7:0.059, 8:0.074, 9:0.090}[n] || 0.046;
+    const n = strings.length, fam = familyOf(n, Math.max(p.trebleScale, p.bassScale));
+    // Gauges in inches, lowest-pitched side (string 0) first. Ukuleles use
+    // fluorocarbon in re-entrant GCEA order (the high G sits on the bass side);
+    // baritones are DGBE with wound D and G. Bass and guitar sets run geometric.
+    let gauges;
+    if(fam === 'uke') gauges = p.trebleScale >= 457 ? [0.035, 0.030, 0.025, 0.022] : [0.026, 0.033, 0.029, 0.024];
+    else {
+      const low = fam === 'bass' ? {4:0.105, 5:0.130}[n] : ({6:0.046, 7:0.059, 8:0.074, 9:0.090}[n] || 0.042);
+      const high = fam === 'bass' ? 0.045 : 0.010;
+      gauges = strings.map(st => low * Math.pow(high/low, st.g));
+    }
     const full = p.baseThickness + p.fretHeight, R = p.boardRadius, maxDrop = Math.max(0, p.baseThickness - 0.4);
     const sag = y => p.radiused ? Math.min(maxDrop, R - Math.sqrt(Math.max(0, R*R - y*y))) : 0;
-    const mat = new THREE.MeshStandardMaterial({color:new THREE.Color(0xd7dbe0).convertSRGBToLinear(), roughness:0.3, metalness:0.9});
-    strings.forEach(st=>{
-      const gauge = low * Math.pow(0.010/low, st.g);                  // inches, geometric from low to high
+    const mat = fam === 'uke'
+      ? new THREE.MeshStandardMaterial({color:new THREE.Color(0xeee8dc).convertSRGBToLinear(), roughness:0.45, metalness:0.0})
+      : new THREE.MeshStandardMaterial({color:new THREE.Color(0xd7dbe0).convertSRGBToLinear(), roughness:0.3, metalness:0.9});
+    strings.forEach((st, si)=>{
+      const gauge = gauges[si];
       const len = Math.hypot(st.bridge[0]-st.nut[0], st.bridge[1]-st.nut[1]);
       const toHeel = Math.hypot(st.heel[0]-st.nut[0], st.heel[1]-st.nut[1]);
       const tEnd = Math.min(1, (toHeel + 40)/len), pts = [];
@@ -2477,8 +2534,8 @@
     const opt = (parent, value, text) => { const o = document.createElement('option'); o.value = value; o.textContent = text; parent.appendChild(o); };
     const group = label => { const g = document.createElement('optgroup'); g.label = label; sel.appendChild(g); return g; };
     opt(sel, '', 'Presets…');
-    const builtIn = group('Built-in');
-    PRESETS.forEach((p,i)=>opt(builtIn, 'b:'+i, p.name));
+    const groups = {};
+    PRESETS.forEach((p,i)=>opt(groups[p.fam] || (groups[p.fam] = group(p.fam)), 'b:'+i, p.name));
     if(mine.length){ const g = group('My presets (this browser)'); mine.forEach((p,i)=>opt(g, 'm:'+i, p.name)); }
     const acts = group('Actions');
     opt(acts, 'save', '＋ Save current settings as a preset…');
