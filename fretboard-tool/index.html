@@ -1027,17 +1027,29 @@
     const span = xHeel - xNut;
     return x => (p.nutWidth + (p.heelWidth - p.nutWidth)*(span>0 ? (x - xNut)/span : 0))/2;
   }
+  // Lateral position of a cross-section line at fraction f (0 = bass edge,
+  // 1 = treble edge) from the bass-edge point (bx, -halfW(bx)) to the
+  // treble-edge point (tx, +halfW(tx)). Linear in f, as x is, so every fret
+  // line, the nut and the heel end are STRAIGHT in plan and the step faces
+  // planar. (y = -hw(x) + 2*hw(x)*f with x moving along the fan is quadratic
+  // in f: on tapered multiscale boards it bowed every line except the
+  // perpendicular fret.)
+  function crossY(halfW, bx, tx, f){
+    const hb = halfW(bx), ht = halfW(tx);
+    return -hb + (hb + ht)*f;
+  }
 
   // The board seen from above: nut on the left, treble edge at the top. Fret
-  // lines are built exactly like the solid's cross sections (x runs bass ->
-  // treble, y = -halfW + 2*halfW*f), so the PDFs line up with the STEP.
+  // lines are built exactly like the solid's cross sections (straight lines
+  // from the bass edge to the treble edge, see crossY), so the PDFs line up
+  // with the STEP.
   function topView(m){
     const p = m.params, tb = m.treble, bs = m.bass;
     const maxX = Math.max(...tb.polygon.map(v=>v.x), ...bs.polygon.map(v=>v.x));
     const halfW = boardHalfWidth(m);
     const across = (bx, tx) => Array.from({length:9}, (_,i)=>{
-      const f = i/8, x = bx + (tx - bx)*f, hw = halfW(x);
-      return [x, -hw + 2*hw*f];
+      const f = i/8;
+      return [bx + (tx - bx)*f, crossY(halfW, bx, tx, f)];
     });
     const lastT = tb.profile[tb.profile.length-1].x, lastB = bs.profile[bs.profile.length-1].x;
     const nutLine = across(bs.fretX[0], tb.fretX[0]), heelLine = across(lastB, lastT);
@@ -1310,9 +1322,11 @@
   // mode uses arcFacets spans. All stations share vertex structure, so skinning
   // is a simple index march and the result is watertight (ends are capped).
   //
-  // KEY PROPERTY (exploited by the STEP writer): halfW(x) is linear in x, and
-  // y = -halfW(x) + 2*halfW(x)*f  =>  y is a linear function of x for a fixed
-  // station. So every station lies in a VERTICAL PLANE. That makes each end cap
+  // KEY PROPERTY (exploited by the STEP writer): across the width both x and
+  // y are linear in f (crossY), so the cross section through any profile
+  // vertex lies in a VERTICAL PLANE: every step face, the nut end and the heel
+  // end are planar, on fanned boards too. Each station is one profile at a
+  // fixed f, also a vertical plane because the edges are straight. That makes each end cap
   // a single planar face, and (for single scale) every side strip planar too.
   function buildStations(model){
     const p = model.params;
@@ -1344,8 +1358,7 @@
     // and the curved STEP faces agree bit for bit at shared edges.
     function vertexAt(k, f){
       const x = bp[k].x + (tp[k].x - bp[k].x)*f;
-      const hw = halfW(x);
-      const y = -hw + (2*hw)*f;
+      const y = crossY(halfW, bp[k].x, tp[k].x, f);
       const zTop = bp[k].z;                      // z identical between edges
       const z = (p.radiused && zTop > 1e-9) ? zTop - sag(Math.abs(y)) : zTop;
       return {x, y, z};
@@ -1357,8 +1370,7 @@
       const lerp = (a,b) => a + (b - a)*u;
       const bx = lerp(bp[i].x, bp[j].x), tx = lerp(tp[i].x, tp[j].x);
       const x = bx + (tx - bx)*f;
-      const hw = halfW(x);
-      const y = -hw + (2*hw)*f;
+      const y = crossY(halfW, bx, tx, f);
       let z;
       if(p.radiused && bp[i].z > 1e-9 && bp[j].z > 1e-9){
         z = lerp(bp[i].z, bp[j].z) - sag(Math.abs(y));
