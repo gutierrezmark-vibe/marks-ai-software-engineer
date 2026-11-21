@@ -867,16 +867,20 @@
   }
 
   // ---------- SVG export ----------
+  // Reference marks (origin datum, perpendicular-fret tick) in the 2D exports:
+  // MARK_LEN long, starting MARK_GAP mm clear of the board outline.
+  const MARK_GAP = 1, MARK_LEN = 5;
   function ptsStr(pts){ return pts.map(p=>p[0].toFixed(3)+','+p[1].toFixed(3)).join(' '); }
   // Standalone SVG string for one edge polygon, in shared mm coordinates
-  // (y-up flipped for screen, but geometry is 1 unit = 1 mm). Includes a datum
-  // cross at the origin and a tick at the perpendicular fret so both files drop
-  // onto the Fusion origin pre-aligned in length.
+  // (y-up flipped for screen, but geometry is 1 unit = 1 mm). Includes origin
+  // datum marks and a tick at the perpendicular fret so both files drop onto
+  // the Fusion origin pre-aligned in length. All marks sit OUTSIDE the outline
+  // (see MARK_GAP), so CAD imports keep the outline as a single closed profile.
   function edgeSVGString(edge, model, label, stroke){
     const poly = edge.polygon;
     const maxX = Math.max(...poly.map(p=>p.x));
     const maxZ = Math.max(...poly.map(p=>p.z));
-    const pad = Math.max(6, maxZ*0.4);
+    const pad = Math.max(MARK_GAP + MARK_LEN + 2, maxZ*0.4);
     const W = maxX + pad*2, H = maxZ + pad*2;
     const perpX = model.perpX || 0;
     // Flip y so z is up: screenY = (maxZ - z) + pad ; x offset by pad.
@@ -884,12 +888,12 @@
     let s = `<?xml version="1.0" encoding="UTF-8"?>\n`;
     s += `<svg xmlns="http://www.w3.org/2000/svg" width="${W.toFixed(3)}mm" height="${H.toFixed(3)}mm" viewBox="0 0 ${W.toFixed(3)} ${H.toFixed(3)}">\n`;
     s += `<polygon points="${ptsStr(P)}" fill="none" stroke="${stroke}" stroke-width="0.4"/>\n`;
-    // datum cross at origin (x=0, baseline z=0)
-    const ox = pad, oy = (maxZ + pad);
-    s += `<line x1="${(ox-4).toFixed(2)}" y1="${oy.toFixed(2)}" x2="${(ox+4).toFixed(2)}" y2="${oy.toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
-    s += `<line x1="${ox.toFixed(2)}" y1="${(oy-4).toFixed(2)}" x2="${ox.toFixed(2)}" y2="${(oy+4).toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
-    // perpendicular-fret tick (vertical dashed line)
-    s += `<line x1="${(perpX+pad).toFixed(2)}" y1="${pad.toFixed(2)}" x2="${(perpX+pad).toFixed(2)}" y2="${(maxZ+pad).toFixed(2)}" stroke="#c060c0" stroke-width="0.3" stroke-dasharray="1.5,1.5"/>\n`;
+    // origin datum: two marks pointing at (0, 0) from the left and from below
+    const ox = pad, oy = (maxZ + pad), a = MARK_GAP, b = MARK_GAP + MARK_LEN;
+    s += `<line x1="${(ox-b).toFixed(2)}" y1="${oy.toFixed(2)}" x2="${(ox-a).toFixed(2)}" y2="${oy.toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
+    s += `<line x1="${ox.toFixed(2)}" y1="${(oy+a).toFixed(2)}" x2="${ox.toFixed(2)}" y2="${(oy+b).toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
+    // perpendicular-fret tick, below the baseline
+    s += `<line x1="${(perpX+pad).toFixed(2)}" y1="${(oy+a).toFixed(2)}" x2="${(perpX+pad).toFixed(2)}" y2="${(oy+b).toFixed(2)}" stroke="#c060c0" stroke-width="0.3"/>\n`;
     s += `<text x="${(pad).toFixed(2)}" y="${(H-2).toFixed(2)}" font-size="4" fill="#666">${label} — origin datum + perpendicular-fret tick (x=${perpX.toFixed(2)} mm), 1 unit = 1 mm</text>\n`;
     s += `</svg>\n`;
     return s;
@@ -915,18 +919,19 @@
     return `0\nLINE\n8\n${layer}\n10\n${x1.toFixed(4)}\n20\n${y1.toFixed(4)}\n30\n0.0\n11\n${x2.toFixed(4)}\n21\n${y2.toFixed(4)}\n31\n0.0\n`;
   }
   // One edge as its own DXF (shared mm coordinates: x = length, y = height/z).
-  // Includes an origin datum cross and a perpendicular-fret tick so both files
-  // drop onto the Fusion origin pre-aligned in length.
+  // Includes origin datum marks and a perpendicular-fret tick so both files
+  // drop onto the Fusion origin pre-aligned in length. The marks stay outside
+  // the outline (left of x = 0 and below z = 0) and never touch it, so Fusion
+  // and CAM tools see the outline as ONE closed profile; a tick drawn across
+  // the board split it in two.
   function edgeDXFString(edge, model, layer){
     let s = dxfHeader();
     s += dxfPolyline(edge.polygon.map(p=>[p.x,p.z]), layer, true);
-    // origin datum cross
-    s += dxfLine(-4,0,4,0,'DATUM');
-    s += dxfLine(0,-4,0,4,'DATUM');
-    // perpendicular-fret tick
+    const a = MARK_GAP, b = MARK_GAP + MARK_LEN;
+    s += dxfLine(-b, 0, -a, 0, 'DATUM');      // points at the origin from the left
+    s += dxfLine(0, -a, 0, -b, 'DATUM');      // ...and from below
     const perpX = model.perpX || 0;
-    const maxZ = Math.max(...edge.polygon.map(p=>p.z));
-    s += dxfLine(perpX,0,perpX,maxZ,'PERP_FRET');
+    s += dxfLine(perpX, -a, perpX, -b, 'PERP_FRET');
     s += dxfFooter();
     return s;
   }
@@ -1975,7 +1980,7 @@
       ? '<button class="dl" data-export="dxf-treble">Treble</button><button class="dl" data-export="dxf-bass">Bass</button>'
       : '<button class="dl" data-export="profile-dxf">Download</button>';
     $('svgDesc').textContent = ms ? 'One file per edge, in a shared coordinate system — pre-aligned in length for lofting.' : '2D side profile, 1 unit = 1 mm, with origin datum.';
-    $('dxfDesc').textContent = ms ? 'Treble and bass edge polylines with datum and perpendicular-fret tick.' : '2D side profile as a closed polyline for CAD/CAM.';
+    $('dxfDesc').textContent = ms ? 'Treble and bass edge outlines, with origin and perpendicular-fret marks just outside each outline.' : '2D side profile as a closed polyline for CAD/CAM.';
     $('btnPdf').disabled = ms;
     $('pdfTile').classList.toggle('off', ms);
     $('pdfDesc').textContent = ms ? 'Single scale only — a fanned board has no single side view.' : 'Side profile drawn at true 1:1 scale.';
