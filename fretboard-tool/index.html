@@ -579,6 +579,7 @@
   const UKE_MAX_MM  = 22 * MM_PER_IN;    // 4 strings at or under this scale = ukulele
   const BASS_MIN_MM = 28 * MM_PER_IN;    // 4-5 strings at or over this scale = bass
   const MIN_RADIUS_MM = 7.25 * MM_PER_IN; // 184.15
+  const RADIUS_MIN_WOOD = 0.4;           // mm kept at the thinnest point when the radius would cut deeper
   // Typical production nut / last-fret widths (mm) by string count; approximate.
   // 4: Fender Jazz Bass (1.5" nut, 2.5" heel). 5: modern 5-string bass (Ibanez SR, 45 / 68 mm at fret 24).
   const STRING_WIDTHS = {4:[38.1,63.5], 5:[45,68], 6:[43,57], 7:[48,66], 8:[56,74], 9:[63,82]};
@@ -896,15 +897,22 @@
 
 
   // ---------- DXF ----------
-  function dxfHeader(){ return "0\nSECTION\n2\nENTITIES\n"; }
+  // AutoCAD R12 (AC1009) ASCII DXF: the one version every CAD/CAM reader
+  // accepts (Fusion, VCarve, Carbide Create, LibreCAD, Inkscape, AutoCAD).
+  // R12 has no LWPOLYLINE, so outlines are POLYLINE / VERTEX / SEQEND.
+  // $INSUNITS 4 + $MEASUREMENT 1 mark the drawing as millimetres.
+  function dxfHeader(){
+    return "0\nSECTION\n2\nHEADER\n9\n$ACADVER\n1\nAC1009\n9\n$INSUNITS\n70\n4\n9\n$MEASUREMENT\n70\n1\n0\nENDSEC\n"
+         + "0\nSECTION\n2\nENTITIES\n";
+  }
   function dxfFooter(){ return "0\nENDSEC\n0\nEOF\n"; }
   function dxfPolyline(pts, layer, closed){
-    let s = `0\nLWPOLYLINE\n8\n${layer}\n90\n${pts.length}\n70\n${closed?1:0}\n`;
-    pts.forEach(p=>{ s += `10\n${p[0].toFixed(4)}\n20\n${p[1].toFixed(4)}\n`; });
-    return s;
+    let s = `0\nPOLYLINE\n8\n${layer}\n66\n1\n10\n0.0\n20\n0.0\n30\n0.0\n70\n${closed?1:0}\n`;
+    pts.forEach(p=>{ s += `0\nVERTEX\n8\n${layer}\n10\n${p[0].toFixed(4)}\n20\n${p[1].toFixed(4)}\n30\n0.0\n`; });
+    return s + `0\nSEQEND\n8\n${layer}\n`;
   }
   function dxfLine(x1,y1,x2,y2,layer){
-    return `0\nLINE\n8\n${layer}\n10\n${x1.toFixed(4)}\n20\n${y1.toFixed(4)}\n11\n${x2.toFixed(4)}\n21\n${y2.toFixed(4)}\n`;
+    return `0\nLINE\n8\n${layer}\n10\n${x1.toFixed(4)}\n20\n${y1.toFixed(4)}\n30\n0.0\n11\n${x2.toFixed(4)}\n21\n${y2.toFixed(4)}\n31\n0.0\n`;
   }
   // One edge as its own DXF (shared mm coordinates: x = length, y = height/z).
   // Includes an origin datum cross and a perpendicular-fret tick so both files
@@ -1340,7 +1348,7 @@
     const R = p.boardRadius;
     // Safety clamp: never let the arc breach the flat bottom. Keep at least
     // 0.4 mm of material at the thinnest (deepest-cut) point.
-    const maxDrop = Math.max(0, p.baseThickness - 0.4);
+    const maxDrop = Math.max(0, p.baseThickness - RADIUS_MIN_WOOD);
     // Sagitta of the cylinder at lateral offset d from the crown (center).
     function sag(d){
       const arg = R*R - d*d;
@@ -1348,7 +1356,11 @@
       return Math.min(s, maxDrop);
     }
 
-    const spans = p.radiused ? p.arcFacets : 1;
+    // Flat single scale: every face is planar, so 1 span is exact. Flat
+    // multiscale: each ramp joins two fret lines that are not parallel, so it
+    // is a twisted (ruled) surface; 12 strips keep the mesh within a few
+    // microns of it instead of folding each ramp along one diagonal.
+    const spans = p.radiused ? p.arcFacets : (p.multiscale ? 12 : 1);
 
     // Bass edge sits on the -y (front) face, treble on +y (back): matches the
     // convention fixed earlier (treble = high-E). f in [0..1] runs bass(0) ->
@@ -1389,7 +1401,11 @@
 
     const stations = [];
     for(let s=0;s<=spans;s++) stations.push(station(s));
-    return {stations, n, spans, tp, bp, pointAt};
+    // Does the edge-drop clamp bite anywhere along either edge?
+    const maxHalf = Math.max(...bp.map((_,k) => Math.max(Math.abs(vertexAt(k,0).y), Math.abs(vertexAt(k,1).y))));
+    const rawSag = R*R - maxHalf*maxHalf <= 0 ? R : R - Math.sqrt(R*R - maxHalf*maxHalf);
+    const sagClamped = p.radiused && rawSag > maxDrop + 1e-9;
+    return {stations, n, spans, tp, bp, pointAt, sagClamped};
   }
 
   // ---------- STL: triangulated skin of the stations ----------
@@ -1662,7 +1678,9 @@
   // surface (pointAt), or a PLANE when the segment is flat (risers, ends and
   // bottom on a single-scale board). Edges are the boundary rows/columns of
   // those patches, so neighbouring faces share them exactly and the shell knits.
-  const ARC_SPANS = 8;    // cubic spans across the width
+  // Cubic spans across the width. Where the edge-drop clamp engages the true
+  // surface has a crease, so use more spans to follow it closely.
+  const ARC_SPANS_BASE = 8, ARC_SPANS_CLAMPED = 48;
   const RUN_SPANS = 1;    // cubic spans along one segment
 
   function bsplineKnots(spans){
@@ -1674,6 +1692,7 @@
 
   function stepStringCurved(st, name){
     const {n, pointAt} = st;
+    const ARC_SPANS = st.sagClamped ? ARC_SPANS_CLAMPED : ARC_SPANS_BASE;
     const sub = (a,b) => ({x:a.x-b.x, y:a.y-b.y, z:a.z-b.z});
     const dot = (a,b) => a.x*b.x + a.y*b.y + a.z*b.z;
     const crs = (a,b) => ({x:a.y*b.z-a.z*b.y, y:a.z*b.x-a.x*b.z, z:a.x*b.y-a.y*b.x});
@@ -2030,7 +2049,7 @@
     row('Nut width', L(p.nutWidth));
     row('Heel width', L(p.heelWidth));
     if(p.radiused){
-      const s = radiusInfo(p);
+      const s = radiusInfo(model);
       row('Radius', (p.boardRadius/MM_PER_IN).toFixed(2)+' in', p.radiusClamped);
       row('Edge drop at heel', L(s.sagMax), s.breach);
     }
@@ -2043,22 +2062,30 @@
       : 'The closed 2D profile runs nut → sawtooth through every fret → heel → straight back along the bottom. SVG, DXF and PDF are that exact profile (PDF at true 1:1). <b>STEP</b> is the tapered solid as a real B-rep body; <b>STL</b> is the same geometry as a watertight mesh.';
   }
 
-  function radiusInfo(p){
-    const half = Math.max(p.nutWidth, p.heelWidth)/2, R = p.boardRadius;
+  // Edge drop at the widest corner of the board. On a fanned board the corners
+  // sit at different lengths, so the widest one can be a little wider than the
+  // heel width (which is measured at the centre of the heel line). The solid
+  // clamps the drop to keep RADIUS_MIN_WOOD of material at the thinnest point,
+  // so warn as soon as that clamp engages, not only when the arc would cut through.
+  function radiusInfo(model){
+    const p = model.params, halfW = boardHalfWidth(model), R = p.boardRadius;
+    const ends = [model.treble.profile[0].x, model.bass.profile[0].x,
+                  model.treble.profile[model.treble.profile.length-1].x, model.bass.profile[model.bass.profile.length-1].x];
+    const half = Math.max(...ends.map(x => Math.abs(halfW(x))));
     const sagMax = (R*R - half*half) <= 0 ? R : (R - Math.sqrt(R*R - half*half));
-    return {sagMax, breach: sagMax >= p.baseThickness};
+    return {sagMax, breach: sagMax > p.baseThickness - RADIUS_MIN_WOOD + 1e-9};
   }
   function renderRadiusReadout(model){
     const p = model.params;
     if(!p.radiused){ $('radiusRead').innerHTML=''; $('radiusAlert').innerHTML=''; return; }
-    const {sagMax, breach} = radiusInfo(p);
+    const {sagMax, breach} = radiusInfo(model);
     $('radiusRead').innerHTML =
       `<div><span>Radius</span><b>${(p.boardRadius/MM_PER_IN).toFixed(2)} in</b></div>` +
       `<div class="${breach?'warn':''}"><span>Edge drop at heel</span><b>${L(sagMax)}</b></div>` +
       `<div class="${breach?'warn':''}"><span>Min. edge thickness</span><b>${L(Math.max(0, p.baseThickness - sagMax))}</b></div>` +
       `<div><span>Arc facets (STL)</span><b>${p.arcFacets}</b></div>`;
     $('radiusAlert').innerHTML = breach
-      ? '<div class="alert">⚠ The radius drops the board edges more than the thinnest point allows. Increase the full height or the radius — the export clamps the curve to keep a solid board.</div>' : '';
+      ? `<div class="alert">⚠ The radius drops the board edges more than the thinnest point allows. The exports flatten the curve near the edges to keep at least ${L(RADIUS_MIN_WOOD)} of wood. Increase the full height or the radius for a true radius edge to edge.</div>` : '';
   }
 
   function renderStringReadout(model){
@@ -2276,7 +2303,7 @@
       const high = fam === 'bass' ? 0.045 : 0.010;
       gauges = strings.map(st => low * Math.pow(high/low, st.g));
     }
-    const full = p.baseThickness + p.fretHeight, R = p.boardRadius, maxDrop = Math.max(0, p.baseThickness - 0.4);
+    const full = p.baseThickness + p.fretHeight, R = p.boardRadius, maxDrop = Math.max(0, p.baseThickness - RADIUS_MIN_WOOD);
     const sag = y => p.radiused ? Math.min(maxDrop, R - Math.sqrt(Math.max(0, R*R - y*y))) : 0;
     const mat = fam === 'uke'
       ? new THREE.MeshStandardMaterial({color:new THREE.Color(0xeee8dc).convertSRGBToLinear(), roughness:0.45, metalness:0.0})
@@ -2462,7 +2489,7 @@
     try{
       const st = buildStations(m);
       let text, nFaces, chk, volume;
-      if(m.params.radiused){
+      if(m.params.radiused || m.params.multiscale){
         const c = stepStringCurved(st, 'bond_fretboard');
         text = c.text; nFaces = c.faces; chk = c.chk; volume = m.volume;
       } else {
@@ -2483,8 +2510,12 @@
       } else {
         msg += 'Topology check: <b>manifold, closed shell</b>. '
             + (m.params.radiused
-                ? 'Radiused — each ramp is <b>one smooth curved face</b> across the full width (within 0.001 mm of the true radius), like a curved loft in Fusion.'
-                : 'Flat board — geometry is <b>mathematically exact</b>.')
+                ? (st.sagClamped
+                  ? 'Radiused — each ramp is <b>one smooth curved face</b>; the curve is flattened near the edges to keep '+L(RADIUS_MIN_WOOD)+' of wood (see the radius warning).'
+                  : 'Radiused — each ramp is <b>one smooth curved face</b> across the full width (within 0.001 mm of the true radius), like a curved loft in Fusion.')
+                : m.params.multiscale
+                  ? 'Flat fanned board — each ramp is <b>one smooth face</b> (the fret lines aren\'t parallel, so it twists slightly); every step face is a true plane.'
+                  : 'Flat board — geometry is <b>mathematically exact</b>.')
             + ' Open in Fusion via File → Open, or Insert → Insert Derive.';
         setStatus(msg, false); toast('Saved '+filename);
       }
