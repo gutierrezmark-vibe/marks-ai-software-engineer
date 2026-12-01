@@ -871,11 +871,16 @@
   // MARK_LEN long, starting MARK_GAP mm clear of the board outline.
   const MARK_GAP = 1, MARK_LEN = 5;
   function ptsStr(pts){ return pts.map(p=>p[0].toFixed(3)+','+p[1].toFixed(3)).join(' '); }
-  // Standalone SVG string for one edge polygon, in shared mm coordinates
-  // (y-up flipped for screen, but geometry is 1 unit = 1 mm). Includes origin
-  // datum marks and a tick at the perpendicular fret so both files drop onto
-  // the Fusion origin pre-aligned in length. All marks sit OUTSIDE the outline
-  // (see MARK_GAP), so CAD imports keep the outline as a single closed profile.
+  // Standalone SVG string for one edge polygon, in shared coordinates (y
+  // flipped so z is up). Includes origin datum marks and a tick at the
+  // perpendicular fret so both files drop onto the Fusion origin pre-aligned in
+  // length. All marks sit OUTSIDE the outline (see MARK_GAP), so CAD imports
+  // keep the outline as a single closed profile.
+  // The page size is in mm, but user units are CSS px at 96 per inch
+  // (1 mm = 96/25.4 px): Fusion ignores the mm size and reads user units as
+  // 96-dpi px, so plain mm user units came in at 25.4/96 = 26.5% scale.
+  // With px user units, browsers, Inkscape and Fusion all land at 1:1.
+  const SVG_PX = 96/25.4;
   function edgeSVGString(edge, model, label, stroke){
     const poly = edge.polygon;
     const maxX = Math.max(...poly.map(p=>p.x));
@@ -883,18 +888,23 @@
     const pad = Math.max(MARK_GAP + MARK_LEN + 2, maxZ*0.4);
     const W = maxX + pad*2, H = maxZ + pad*2;
     const perpX = model.perpX || 0;
-    // Flip y so z is up: screenY = (maxZ - z) + pad ; x offset by pad.
-    const P = poly.map(p=>[(p.x+pad), (maxZ - p.z + pad)]);
+    const px = v => (v*SVG_PX).toFixed(3);
+    // User space is the board's own (x, -z): the board origin is the SVG
+    // origin and y points down, so z is up. The viewBox reaches pad mm past
+    // the board on every side. Fusion puts the SVG origin on the sketch
+    // origin, so this file lands exactly where the DXF does.
+    const P = poly.map(p=>[p.x*SVG_PX, -p.z*SVG_PX]);
     let s = `<?xml version="1.0" encoding="UTF-8"?>\n`;
-    s += `<svg xmlns="http://www.w3.org/2000/svg" width="${W.toFixed(3)}mm" height="${H.toFixed(3)}mm" viewBox="0 0 ${W.toFixed(3)} ${H.toFixed(3)}">\n`;
-    s += `<polygon points="${ptsStr(P)}" fill="none" stroke="${stroke}" stroke-width="0.4"/>\n`;
+    s += `<svg xmlns="http://www.w3.org/2000/svg" width="${W.toFixed(3)}mm" height="${H.toFixed(3)}mm" viewBox="${px(-pad)} ${px(-(maxZ+pad))} ${px(W)} ${px(H)}">\n`;
+    s += `<desc>Stepboard side profile at 1:1. Size is in mm; user units are px at 96 per inch. The board origin is at (0, 0).</desc>\n`;
+    s += `<polygon points="${ptsStr(P)}" fill="none" stroke="${stroke}" stroke-width="${px(0.4)}"/>\n`;
     // origin datum: two marks pointing at (0, 0) from the left and from below
-    const ox = pad, oy = (maxZ + pad), a = MARK_GAP, b = MARK_GAP + MARK_LEN;
-    s += `<line x1="${(ox-b).toFixed(2)}" y1="${oy.toFixed(2)}" x2="${(ox-a).toFixed(2)}" y2="${oy.toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
-    s += `<line x1="${ox.toFixed(2)}" y1="${(oy+a).toFixed(2)}" x2="${ox.toFixed(2)}" y2="${(oy+b).toFixed(2)}" stroke="#999" stroke-width="0.3"/>\n`;
+    const a = MARK_GAP, b = MARK_GAP + MARK_LEN;
+    s += `<line x1="${px(-b)}" y1="0" x2="${px(-a)}" y2="0" stroke="#999" stroke-width="${px(0.3)}"/>\n`;
+    s += `<line x1="0" y1="${px(a)}" x2="0" y2="${px(b)}" stroke="#999" stroke-width="${px(0.3)}"/>\n`;
     // perpendicular-fret tick, below the baseline
-    s += `<line x1="${(perpX+pad).toFixed(2)}" y1="${(oy+a).toFixed(2)}" x2="${(perpX+pad).toFixed(2)}" y2="${(oy+b).toFixed(2)}" stroke="#c060c0" stroke-width="0.3"/>\n`;
-    s += `<text x="${(pad).toFixed(2)}" y="${(H-2).toFixed(2)}" font-size="4" fill="#666">${label} — origin datum + perpendicular-fret tick (x=${perpX.toFixed(2)} mm), 1 unit = 1 mm</text>\n`;
+    s += `<line x1="${px(perpX)}" y1="${px(a)}" x2="${px(perpX)}" y2="${px(b)}" stroke="#c060c0" stroke-width="${px(0.3)}"/>\n`;
+    s += `<text x="0" y="${px(pad-2)}" font-size="${px(4)}" fill="#666">${label} — origin datum + perpendicular-fret tick (x=${perpX.toFixed(2)} mm), drawn at 1:1</text>\n`;
     s += `</svg>\n`;
     return s;
   }
@@ -1833,6 +1843,10 @@
         `<div class="ctl-row"><input type="range" id="r_${key}" aria-label="${spec.label}"><input type="number" id="n_${key}" inputmode="decimal"></div>` +
         `<div class="ctl-warn" id="w_${key}"></div>`;
       const r = $('r_'+key), n = $('n_'+key);
+      // Typed values are held to the slider range, the same range a preset
+      // file is held to on import, so a saved preset always reloads the
+      // board it was saved from.
+      const lim = v => Math.min(spec.max, Math.max(spec.min, v));
       r.addEventListener('input', ()=>{
         S.vals[key] = fromDisp(parseFloat(r.value), spec);
         n.value = trimNum(parseFloat(r.value), dispDecimals(spec));
@@ -1843,10 +1857,20 @@
       n.addEventListener('input', ()=>{
         const x = parseFloat(n.value);
         if(!isFinite(x)) return;
-        S.vals[key] = fromDisp(x, spec);
+        S.vals[key] = lim(fromDisp(x, spec));
         r.value = x; paintRange(r);
         if(spec.onChange) spec.onChange();
         schedule();
+      });
+      n.addEventListener('change', ()=>{
+        const x = parseFloat(n.value);
+        if(!isFinite(x)) return;
+        const mm = fromDisp(x, spec);
+        if(lim(mm) !== mm){
+          const d = dispDecimals(spec), u = unitOf(spec);
+          const show = v => trimNum(toDisp(v, spec), d) + (u ? ' '+u : '');
+          toast(`${spec.label} is limited to ${show(spec.min)} – ${show(spec.max)}. Using ${show(lim(mm))}.`, true);
+        }
       });
       n.addEventListener('blur', ()=> syncControl(key));
     });
@@ -1979,7 +2003,7 @@
     $('dxfActs').innerHTML = ms
       ? '<button class="dl" data-export="dxf-treble">Treble</button><button class="dl" data-export="dxf-bass">Bass</button>'
       : '<button class="dl" data-export="profile-dxf">Download</button>';
-    $('svgDesc').textContent = ms ? 'One file per edge, in a shared coordinate system — pre-aligned in length for lofting.' : '2D side profile, 1 unit = 1 mm, with origin datum.';
+    $('svgDesc').textContent = ms ? 'One file per edge, in a shared coordinate system — pre-aligned in length for lofting.' : '2D side profile at true 1:1 size, with origin datum.';
     $('dxfDesc').textContent = ms ? 'Treble and bass edge outlines, with origin and perpendicular-fret marks just outside each outline.' : '2D side profile as a closed polyline for CAD/CAM.';
     $('btnPdf').disabled = ms;
     $('pdfTile').classList.toggle('off', ms);
