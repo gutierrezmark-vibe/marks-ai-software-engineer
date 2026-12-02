@@ -1,10 +1,6 @@
-# Mark's AI Software Engineer
+# Stepboard — Bond-style stepped fretboard designer
 
-Projects built with Claude Code.
-
-## Stepboard — Bond-style stepped fretboard designer
-
-**Use it in your browser:** https://gutierrezmark-vibe.github.io/marks-ai-software-engineer/fretboard-tool/
+**Use it in your browser:** https://gutierrezmark-vibe.github.io/stepboard/fretboard-tool/
 
 Design a stepped fingerboard in the style of the Bond Electraglide, where each fret is the sharp edge of a step instead of a fret wire. Set the scale (single or multiscale/fanned), fret count, number of strings, nut and heel widths, step height, radius and step direction, then export:
 
