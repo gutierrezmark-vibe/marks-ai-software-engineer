@@ -11,3 +11,11 @@ __pycache__/
 .venv/
 dist/
 build/
+
+# Swift Package Manager build output
+.build/
+.swiftpm/
+
+# Original ReBirth disc image and anything unpacked from it (copyrighted; never commit)
+*.iso
+rebirth/extracted/
